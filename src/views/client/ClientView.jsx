@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Calculator from "./Calculator.jsx";
 import EstimatePanel from "./EstimatePanel.jsx";
 import ContractorCard from "./ContractorCard.jsx";
@@ -10,7 +10,7 @@ import RoomPicker from "./rooms/RoomPicker.jsx";
 import { SERVICES } from "../../data/catalog.js";
 import { contractorQuote, estimate } from "../../lib/market.js";
 import { phoneDigits } from "../../lib/messaging.js";
-import { usePersistentState } from "../../lib/storage.js";
+import { usePersistentState, writeStored } from "../../lib/storage.js";
 import { sendRequest } from "../../lib/api.js";
 import { useI18n } from "../../i18n/I18nProvider.jsx";
 
@@ -22,9 +22,26 @@ export default function ClientView({ contractors, loading, market, notify }) {
   const [mode, setMode] = usePersistentState("client.mode", "rooms"); // rooms | services
   // Началният екран е само изборът на помещение; калкулаторът се показва след избор.
   const [room, setRoom] = useState(null);
+  const [flowKey, setFlowKey] = useState(0);
   // Без примерни количества по подразбиране: калкулаторът по услуги започва празен.
   const [serviceQty, setServiceQty] = usePersistentState("client.qty.v2", {});
   const [client, setClient] = usePersistentState("client.info", EMPTY_CLIENT);
+
+  // Асистентът в чата отваря калкулатора с вече сметнатите данни.
+  useEffect(() => {
+    const onOpenRoom = (e) => {
+      const { room: r, cfg, city } = e.detail || {};
+      if (!r || !cfg) return;
+      writeStored(`client.flow.${r}`, cfg);
+      if (city) setClient((c) => ({ ...c, city }));
+      setMode("rooms");
+      setRoom(r);
+      setFlowKey((k) => k + 1);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    window.addEventListener("mrru:open-room", onOpenRoom);
+    return () => window.removeEventListener("mrru:open-room", onOpenRoom);
+  }, [setClient, setMode]);
   const [comment, setComment] = usePersistentState("client.comment", "");
   const [custom, setCustom] = usePersistentState("client.custom", "");
   const [sendingTo, setSendingTo] = useState(null);
@@ -117,7 +134,7 @@ export default function ClientView({ contractors, loading, market, notify }) {
       )}
 
       {mode === "rooms" && room && (
-        <RoomFlow key={room} room={room} contractors={contractors} loading={loading} market={market} client={client} onClient={setClient} notify={notify} />
+        <RoomFlow key={`${room}-${flowKey}`} room={room} contractors={contractors} loading={loading} market={market} client={client} onClient={setClient} notify={notify} />
       )}
 
       {mode === "services" && (

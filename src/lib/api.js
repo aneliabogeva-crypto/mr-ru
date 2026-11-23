@@ -188,3 +188,12 @@ export async function requestEasyPayCode(reference) {
   if (!data?.idn) throw new Error(data?.error || "easypay");
   return data; // { idn, amount, expires }
 }
+
+// ─── Асистент с Claude (по желание) ────────────────────────────────────────
+/** Отговор от функцията „assistant“ (supabase/functions/assistant). */
+export async function askAi({ messages, lang, prices }) {
+  const { data, error } = await supabase.functions.invoke("assistant", { body: { messages, lang, prices } });
+  if (error) throw error;
+  if (!data?.text) throw new Error(data?.error || "assistant");
+  return data.text;
+}

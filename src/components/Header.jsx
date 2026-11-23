@@ -1,3 +1,4 @@
+import { FEATURES } from "../config/features.js";
 import { LANGUAGES, useI18n } from "../i18n/I18nProvider.jsx";
 
 export default function Header({ role, onRole, newRequests = 0 }) {
@@ -12,9 +13,9 @@ export default function Header({ role, onRole, newRequests = 0 }) {
           </span>
           <span className="tag">{t("brand.tagline")}</span>
         </div>
-        <button type="button" className={"nav-link" + (role === "pricing" ? " on" : "")} aria-current={role === "pricing" ? "page" : undefined} onClick={() => onRole("pricing")}>
+        {FEATURES.payments && <button type="button" className={"nav-link" + (role === "pricing" ? " on" : "")} aria-current={role === "pricing" ? "page" : undefined} onClick={() => onRole("pricing")}>
           {t("header.pricing")}
-        </button>
+        </button>}
         <div className="seg" role="group" aria-label={t("header.mode")}>
           <button type="button" aria-pressed={role === "client"} onClick={() => onRole("client")}>
             {t("header.client")}

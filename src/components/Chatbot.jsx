@@ -1,48 +1,121 @@
 import { useEffect, useRef, useState } from "react";
-import { FAQ } from "../data/faq.js";
-import { answer } from "../lib/chatbot.js";
+import Rating from "./Rating.jsx";
+import { SERVICE_BY_ID } from "../data/catalog.js";
+import { START_CHIPS, respond } from "../lib/assistant/engine.js";
+import { askAi } from "../lib/api.js";
+import { ASSISTANT } from "../config/assistant.js";
 import { openConsult } from "../lib/consult.js";
+import { viberChatLink } from "../lib/messaging.js";
+import { usePersistentState } from "../lib/storage.js";
 import { useI18n } from "../i18n/I18nProvider.jsx";
 
-export default function Chatbot({ market }) {
+const POPULAR_SERVICES = ["p2", "a2", "t3", "t10", "el2", "d1"];
+const MAX_HISTORY = 40;
+
+/**
+ * Асистентът Mr.Ru: смята ремонти, казва цени, намира майстори и отговаря
+ * на въпроси сам. До човек (консултация) се стига само ако клиентът поиска
+ * или асистентът не може да помогне.
+ */
+export default function Chatbot({ market, contractors = [], onGo }) {
   const { t, pick, unit, fmt, lang } = useI18n();
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = usePersistentState("chat.history", []);
+  const [pending, setPending] = usePersistentState("chat.pending", null);
   const [input, setInput] = useState("");
+  const [thinking, setThinking] = useState(false);
   const body = useRef(null);
+  const inputRef = useRef(null);
+  const [chatCity, setChatCity] = usePersistentState("chat.city", "");
+  const city = readCity() || chatCity;
 
   useEffect(() => {
     if (body.current) body.current.scrollTop = body.current.scrollHeight;
-  }, [messages, open]);
+  }, [messages, open, thinking]);
 
-  // Лентата с оценката на телефона отваря чата със събитие.
   useEffect(() => {
     const onOpen = () => setOpen(true);
     window.addEventListener("mrru:open-chat", onOpen);
     return () => window.removeEventListener("mrru:open-chat", onOpen);
   }, []);
 
-  /** Отговор: { text, action }. action „consult“ показва бутон за връзка с майстор. */
-  const reply = (text) => {
-    const r = answer(text, lang);
-    if (r?.type === "price") {
-      const m = market[r.service.id];
-      return { text: t("chat.priceAnswer", { name: pick(r.service.name), avg: fmt.eur(m.avg), unit: unit(r.service.unit), min: fmt.eur(m.min), max: fmt.eur(m.max) }) };
+  useEffect(() => {
+    if (open) inputRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  const push = (...items) => setMessages((m) => [...m, ...items].slice(-MAX_HISTORY));
+
+  const ask = async (text, shown = text) => {
+    const q = String(text).trim();
+    if (!q || thinking) return;
+    setInput("");
+    const { reply, pending: next } = respond(q, { lang, market, contractors, city, pending });
+    setPending(next);
+    if ((reply.kind === "estimate" || reply.kind === "masters") && reply.city) setChatCity(reply.city);
+    if (reply.kind !== "fallback") return push({ who: "me", text: shown }, { who: "bot", ...reply });
+
+    if (!ASSISTANT.ai) return push({ who: "me", text: shown }, { who: "bot", kind: "text", key: "bot.fallback", chips: START_CHIPS, action: "consult" });
+    push({ who: "me", text: shown });
+    setThinking(true);
+    try {
+      const history = [...messages, { who: "me", text: q }]
+        .filter((m) => m.who === "me" || m.kind === "ai")
+        .slice(-8)
+        .map((m) => ({ role: m.who === "me" ? "user" : "assistant", content: m.text }));
+      const prices = Object.entries(market)
+        .filter(([sid]) => SERVICE_BY_ID[sid])
+        .map(([sid, m]) => ({ name: pick(SERVICE_BY_ID[sid].name), unit: unit(SERVICE_BY_ID[sid].unit), avg: m.avg }));
+      const textAi = await askAi({ messages: history, lang, prices });
+      push({ who: "bot", kind: "ai", text: textAi, action: "consult-soft" });
+    } catch (e) {
+      console.error(e);
+      push({ who: "bot", kind: "text", key: "bot.fallback", chips: START_CHIPS, action: "consult" });
+    } finally {
+      setThinking(false);
     }
-    if (r?.type === "faq") return { text: pick(r.faq.a), action: r.faq.action };
-    return { text: t("chat.fallback"), action: "consult" };
   };
 
-  const ask = (text) => {
-    const q = text.trim();
-    if (!q) return;
-    setInput("");
-    setMessages((m) => [...m, { who: "me", text: q }, { who: "bot", ...reply(q) }]);
+  /** Бутон за бърз отговор: „вид:стойност“ или ключ на текст. */
+  const chip = (c) => {
+    const [kind, value] = c.includes(":") ? c.split(":") : [c, ""];
+    if (kind === "room") return { label: t(`rooms.${value}`), run: () => ask(t(`rooms.${value}`)) };
+    if (kind === "size") return { label: `${value} м²`, run: () => ask(`${value} кв.м`, `${value} м²`) };
+    if (kind === "city") return { label: value, run: () => ask(value) };
+    if (kind === "service") {
+      const name = pick(SERVICE_BY_ID[value].name);
+      return { label: name, run: () => ask(`колко струва ${SERVICE_BY_ID[value].name.bg}`, name) };
+    }
+    if (c === "chip.servicePrice") {
+      return {
+        label: t(c),
+        run: () => push({ who: "me", text: t(c) }, { who: "bot", kind: "text", key: "bot.askService", chips: POPULAR_SERVICES.map((s) => `service:${s}`) }),
+      };
+    }
+    return { label: t(c), run: () => ask(t(`${c}.q`), t(c)) };
+  };
+
+  const openRoom = (m) => {
+    window.dispatchEvent(new CustomEvent("mrru:open-room", { detail: { room: m.room, cfg: m.cfg, city: m.city } }));
+    onGo?.("client");
+    if (window.matchMedia("(max-width: 900px)").matches) setOpen(false);
   };
 
   const startConsult = () => {
     setOpen(false);
     openConsult();
+  };
+
+  const reset = () => {
+    setMessages([]);
+    setPending(null);
+  };
+
+  const renderText = (m) => {
+    if (m.kind === "faq") return pick(m.faq.a);
+    if (m.kind === "ai") return m.text;
+    const vars = { ...(m.vars || {}) };
+    if (vars.room) vars.room = t(`rooms.${vars.room}`).toLowerCase();
+    return t(m.key, vars);
   };
 
   return (
@@ -66,43 +139,129 @@ export default function Chatbot({ market }) {
       {open && (
         <section className="card chat" aria-label={t("chat.title")}>
           <div className="chat-h">
-            <div>
+            <span className="bot-ava" aria-hidden="true">Ру</span>
+            <div className="min0">
               <strong>{t("chat.title")}</strong>
               <div className="small muted">{t("chat.subtitle")}</div>
             </div>
-            <button type="button" className="btn btn-s" aria-label={t("chat.close")} onClick={() => setOpen(false)}>✕</button>
+            {messages.length > 0 && <button type="button" className="btn-link small" onClick={reset}>{t("chat.reset")}</button>}
+            <button type="button" className="btn btn-s chat-x" aria-label={t("chat.close")} onClick={() => setOpen(false)}>✕</button>
           </div>
+
           <div className="chat-b" ref={body} aria-live="polite">
-            <div className="msg bot">{t("chat.welcome")}</div>
+            <div className="msg bot">{t("bot.welcome")}</div>
+            {messages.length === 0 && <Chips list={START_CHIPS} chip={chip} />}
             {messages.map((m, i) => (
-              <div key={i} className={"msg " + m.who}>
-                {m.text}
-                {m.action === "consult" && (
-                  <button type="button" className="btn btn-s chat-consult" onClick={startConsult}>{t("chat.consultBtn")}</button>
+              <div key={i} className={"msg-wrap " + m.who}>
+                {m.who === "me" ? (
+                  <div className="msg me">{m.text}</div>
+                ) : m.kind === "estimate" ? (
+                  <EstimateCard m={m} onOpen={() => openRoom(m)} chip={chip} />
+                ) : m.kind === "price" ? (
+                  <div className="msg bot">
+                    {t("chat.priceAnswer", { name: pick(m.service.name), avg: fmt.eur(market[m.service.id].avg), unit: unit(m.service.unit), min: fmt.eur(market[m.service.id].min), max: fmt.eur(market[m.service.id].max) })}
+                    <span className="msg-hint">{t("bot.priceHint")}</span>
+                  </div>
+                ) : m.kind === "masters" ? (
+                  <MastersCard m={m} onCompare={() => ask(t("chip.estimate.q"), t("chip.estimate"))} />
+                ) : (
+                  <div className={"msg bot" + (m.kind === "ai" ? " ai" : "")}>
+                    {renderText(m)}
+                    {m.action === "consult" && <button type="button" className="btn btn-s chat-consult" onClick={startConsult}>{t("chat.consultBtn")}</button>}
+                  </div>
                 )}
+                {m.who === "bot" && i === messages.length - 1 && m.chips && <Chips list={m.chips} chip={chip} />}
               </div>
             ))}
+            {thinking && <div className="msg bot typing" aria-label={t("bot.thinking")}><span /><span /><span /></div>}
           </div>
+
           <div className="chat-f">
-            <div className="chips">
-              <button type="button" className="chip chip-consult" onClick={startConsult}>{t("chat.consultChip")}</button>
-              {FAQ.slice(1, 8).map((f) => (
-                <button type="button" key={f.id} className="chip" onClick={() => ask(pick(f.q))}>{pick(f.q)}</button>
-              ))}
-            </div>
-            <form
-              className="row nowrap"
-              onSubmit={(e) => {
-                e.preventDefault();
-                ask(input);
-              }}
-            >
-              <input id="chat-in" className="inp" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("chat.placeholder")} aria-label={t("chat.placeholder")} />
-              <button className="btn btn-p" type="submit">{t("chat.send")}</button>
+            <form className="row nowrap" onSubmit={(e) => { e.preventDefault(); ask(input); }}>
+              <input ref={inputRef} id="chat-in" className="inp" value={input} onChange={(e) => setInput(e.target.value)} placeholder={t("bot.placeholder")} aria-label={t("bot.placeholder")} autoComplete="off" />
+              <button className="btn btn-p" type="submit" disabled={thinking}>{t("chat.send")}</button>
             </form>
+            <button type="button" className="btn-link small human-link" onClick={startConsult}>{t("bot.humanLink")}</button>
           </div>
         </section>
       )}
     </>
   );
+}
+
+function Chips({ list, chip }) {
+  return (
+    <div className="chips bot-chips">
+      {list.map((c) => {
+        const { label, run } = chip(c);
+        return <button type="button" key={c} className="chip" onClick={run}>{label}</button>;
+      })}
+    </div>
+  );
+}
+
+function EstimateCard({ m, onOpen, chip }) {
+  const { t, tn, pick, unit, fmt } = useI18n();
+  const { est, lines, geo } = m.result;
+  const assumed = [
+    t("bot.assumeWalls", { v: t(`flow.state.${m.cfg.wallsNow}`).toLowerCase() }),
+    t("bot.assumeFloor", { v: t(`assist.floorNow.${m.cfg.floorNow}`).toLowerCase() }),
+    tn("bot.openings", m.cfg.openings.reduce((s, o) => s + (Number(o.n) || 0), 0)),
+  ].join(", ");
+  return (
+    <div className="msg bot est-card">
+      <span className="est-title">{t("bot.estTitle", { room: t(`rooms.${m.room}`), area: fmt.num(geo.floor) })}</span>
+      <span className="est-total">{fmt.eur0(est.avg)}</span>
+      <span className="est-range">{t("client.range", { min: fmt.eur0(est.min), max: fmt.eur0(est.max) })}</span>
+      <ul className="est-lines">
+        {lines.slice(0, 4).map((l) => (
+          <li key={l.sid}><span>{pick(SERVICE_BY_ID[l.sid].name)} · {fmt.qty(l.qty)} {unit(SERVICE_BY_ID[l.sid].unit)}</span><span>{fmt.eur0(l.sum)}</span></li>
+        ))}
+        {lines.length > 4 && <li className="muted"><span>{t("bot.moreLines", { n: lines.length - 4 })}</span><span /></li>}
+      </ul>
+      <span className="msg-hint">{t("bot.assumed", { list: assumed })}</span>
+      <div className="est-actions">
+        <button type="button" className="btn btn-s btn-p" onClick={onOpen}>{t("bot.openCalc")}</button>
+        {m.city ? (
+          <button type="button" className="btn btn-s" onClick={chip(`city:${m.city}`).run}>{t("bot.mastersIn", { city: m.city })}</button>
+        ) : null}
+      </div>
+      {!m.city && <span className="msg-hint">{t("bot.askCityAfter")}</span>}
+    </div>
+  );
+}
+
+function MastersCard({ m, onCompare }) {
+  const { t, tn } = useI18n();
+  if (!m.rows.length) {
+    return (
+      <div className="msg bot">
+        {t("bot.noMasters", { city: m.city })}
+        <button type="button" className="btn btn-s chat-consult" onClick={() => openConsult()}>{t("chat.consultBtn")}</button>
+      </div>
+    );
+  }
+  return (
+    <div className="msg bot masters-card">
+      <span>{tn("bot.mastersFound", m.total, { city: m.city })}</span>
+      {m.rows.map((r) => (
+        <div key={r.contractor.id} className="bm-row">
+          <div className="min0">
+            <strong>{r.contractor.name}</strong>
+            <Rating c={r.contractor} />
+          </div>
+          <a className="btn btn-s btn-viber" href={viberChatLink(r.contractor.phone)}>Viber</a>
+        </div>
+      ))}
+      <button type="button" className="btn btn-s btn-p" onClick={onCompare}>{t("bot.compare")}</button>
+    </div>
+  );
+}
+
+function readCity() {
+  try {
+    return JSON.parse(localStorage.getItem("mrru.client.info") || "{}").city || "";
+  } catch {
+    return "";
+  }
 }

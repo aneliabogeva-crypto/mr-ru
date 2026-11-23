@@ -5,6 +5,7 @@ import Chatbot from "./components/Chatbot.jsx";
 import ClientView from "./views/client/ClientView.jsx";
 import ProView from "./views/pro/ProView.jsx";
 import Pricing from "./views/pricing/Pricing.jsx";
+import { FEATURES } from "./config/features.js";
 import PlanDialog from "./views/pricing/PlanDialog.jsx";
 import { listContractors } from "./lib/api.js";
 import { computeMarket } from "./lib/market.js";
@@ -41,6 +42,11 @@ export default function App() {
     }
   }, [auth.event, setRole]);
 
+  // Страницата „Цени“ е изключена: запомнен избор „Цени“ води към калкулатора.
+  useEffect(() => {
+    if (role === "pricing" && !FEATURES.payments) setRole("client");
+  }, [role, setRole]);
+
   // Бутоните „Започни безплатно“ от страницата с цени водят към калкулатора или кабинета.
   useEffect(() => {
     const go = (e) => {
@@ -68,7 +74,7 @@ export default function App() {
             </p>
           </div>
         )}
-        {role === "pricing" ? (
+        {role === "pricing" && FEATURES.payments ? (
           <Pricing />
         ) : role === "client" ? (
           <ClientView contractors={contractors} loading={loadState === "loading"} market={market} notify={notify} />
@@ -77,8 +83,10 @@ export default function App() {
         )}
         <p className="note demo-note">{t("app.demoNote")}</p>
       </main>
-      {role === "client" && <Chatbot market={market} />}
-      <PlanDialog notify={notify} />
+      {role === "client" && (
+        <Chatbot market={market} contractors={contractors} notify={notify} onGo={setRole} />
+      )}
+      {FEATURES.payments && <PlanDialog notify={notify} />}
       <Toast message={toast} />
     </>
   );
