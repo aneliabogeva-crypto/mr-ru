@@ -197,3 +197,11 @@ export async function askAi({ messages, lang, prices }) {
   if (!data?.text) throw new Error(data?.error || "assistant");
   return data.text;
 }
+
+/** Анализ на снимки от функцията „photo-design“ (supabase/functions/photo-design). */
+export async function analyzePhotos({ images, room, style, note, lang }) {
+  const { data, error } = await supabase.functions.invoke("photo-design", { body: { images, room, style, note, lang } });
+  if (error) throw error;
+  if (!data?.analysis) throw new Error(data?.error || "photo");
+  return data.analysis;
+}

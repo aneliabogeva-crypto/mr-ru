@@ -5,6 +5,8 @@ import ContractorCard from "./ContractorCard.jsx";
 import MobileEstimateBar from "./MobileEstimateBar.jsx";
 import ConsultPromo from "./ConsultPromo.jsx";
 import ConsultDialog from "./ConsultDialog.jsx";
+import PhotoDesign, { PhotoEntry } from "./photo/PhotoDesign.jsx";
+import { ASSISTANT } from "../../config/assistant.js";
 import RoomFlow from "./flow/RoomFlow.jsx";
 import RoomPicker from "./rooms/RoomPicker.jsx";
 import { SERVICES } from "../../data/catalog.js";
@@ -114,6 +116,7 @@ export default function ClientView({ contractors, loading, market, notify }) {
         <button type="button" aria-pressed={mode === "services"} onClick={() => setMode("services")}>{t("rooms.modeServices")}</button>
       </div>
 
+      {mode === "rooms" && !room && ASSISTANT.photo && <PhotoEntry />}
       {mode === "rooms" && !room && <RoomPicker value={null} onChange={pickRoom} />}
       {mode === "rooms" && !room && <ConsultPromo />}
 
@@ -181,6 +184,7 @@ export default function ClientView({ contractors, loading, market, notify }) {
         </>
       )}
       <ConsultDialog contractors={contractors} client={client} onClient={setClient} notify={notify} />
+      {ASSISTANT.photo && <PhotoDesign market={market} client={client} onClient={setClient} notify={notify} />}
     </>
   );
 }

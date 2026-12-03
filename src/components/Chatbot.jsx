@@ -5,6 +5,7 @@ import { START_CHIPS, respond } from "../lib/assistant/engine.js";
 import { askAi } from "../lib/api.js";
 import { ASSISTANT } from "../config/assistant.js";
 import { openConsult } from "../lib/consult.js";
+import { openPhotoDesign } from "../views/client/photo/PhotoDesign.jsx";
 import { viberChatLink } from "../lib/messaging.js";
 import { usePersistentState } from "../lib/storage.js";
 import { useI18n } from "../i18n/I18nProvider.jsx";
@@ -49,6 +50,9 @@ export default function Chatbot({ market, contractors = [], onGo }) {
     const q = String(text).trim();
     if (!q || thinking) return;
     setInput("");
+    if (ASSISTANT.photo && /сним|фото|photo|picture|pic\b/i.test(q)) {
+      return push({ who: "me", text: shown }, { who: "bot", kind: "text", key: "bot.photo", action: "photo" });
+    }
     const { reply, pending: next } = respond(q, { lang, market, contractors, city, pending });
     setPending(next);
     if ((reply.kind === "estimate" || reply.kind === "masters") && reply.city) setChatCity(reply.city);
@@ -85,6 +89,7 @@ export default function Chatbot({ market, contractors = [], onGo }) {
       const name = pick(SERVICE_BY_ID[value].name);
       return { label: name, run: () => ask(`колко струва ${SERVICE_BY_ID[value].name.bg}`, name) };
     }
+    if (c === "chip.photo") return { label: t(c), run: () => openPhotoDesign() };
     if (c === "chip.servicePrice") {
       return {
         label: t(c),
@@ -150,7 +155,7 @@ export default function Chatbot({ market, contractors = [], onGo }) {
 
           <div className="chat-b" ref={body} aria-live="polite">
             <div className="msg bot">{t("bot.welcome")}</div>
-            {messages.length === 0 && <Chips list={START_CHIPS} chip={chip} />}
+            {messages.length === 0 && <Chips list={ASSISTANT.photo ? ["chip.photo", ...START_CHIPS] : START_CHIPS} chip={chip} />}
             {messages.map((m, i) => (
               <div key={i} className={"msg-wrap " + m.who}>
                 {m.who === "me" ? (
@@ -167,6 +172,7 @@ export default function Chatbot({ market, contractors = [], onGo }) {
                 ) : (
                   <div className={"msg bot" + (m.kind === "ai" ? " ai" : "")}>
                     {renderText(m)}
+                    {m.action === "photo" && <button type="button" className="btn btn-s btn-p chat-consult" onClick={openPhotoDesign}>{t("chip.photo")}</button>}
                     {m.action === "consult" && <button type="button" className="btn btn-s chat-consult" onClick={startConsult}>{t("chat.consultBtn")}</button>}
                   </div>
                 )}
