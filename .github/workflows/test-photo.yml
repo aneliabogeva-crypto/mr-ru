@@ -1,0 +1,28 @@
+name: Test photo function (temporary)
+on:
+  push:
+    branches: [test-photo]
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Call functions
+        run: |
+          F=https://udbkecvhkzrkpjcstfmz.supabase.co/functions/v1
+          H1="apikey: sb_publishable_ty9vF10JeFD84TJDWlnEUA_YWUkBORC"; H2="Authorization: Bearer sb_publishable_ty9vF10JeFD84TJDWlnEUA_YWUkBORC"; O="Origin: https://aneliabogeva-crypto.github.io"
+          curl -sSL -A "MrRuTest/1.0" -o room.jpg "https://commons.wikimedia.org/wiki/Special:FilePath/Hotel-suite-living-room.jpg?width=1024"
+          file room.jpg; ls -la room.jpg
+          python3 -c "import base64,json; json.dump({'images':['data:image/jpeg;base64,'+base64.b64encode(open('room.jpg','rb').read()).decode()],'lang':'bg','style':'Japandi'},open('req.json','w'))"
+          mkdir -p out
+          curl -sS -m 120 -X POST "$F/photo-design" -H "$H1" -H "$H2" -H "$O" -H "Content-Type: application/json" --data @req.json -w "\nHTTP %{http_code} %{time_total}s\n" > out/photo.txt || true
+          curl -sS -m 60 -X POST "$F/assistant" -H "$H1" -H "$H2" -H "$O" -H "Content-Type: application/json" --data '{"lang":"bg","messages":[{"role":"user","content":"Трябва ли да се грундира преди боядисване на гипсокартон?"}],"prices":[{"name":"Грундиране","unit":"м²","avg":2.5}]}' -w "\nHTTP %{http_code} %{time_total}s\n" > out/assistant.txt || true
+          curl -sS -m 30 -X POST "$F/photo-design" -H "Origin: https://evil.example" -H "Content-Type: application/json" --data '{}' -w "\nHTTP %{http_code}\n" > out/origin.txt || true
+          curl -sS -m 30 -X POST "$F/photo-design" -H "$O" -H "Content-Type: application/json" --data '{}' -w "\nHTTP %{http_code}\n" > out/nokey.txt || true
+          cat out/*.txt
+      - name: Save results
+        run: |
+          git config user.name "test-bot"; git config user.email "test-bot@users.noreply.github.com"
+          git add out && git commit -m "test results" && git push
