@@ -122,6 +122,21 @@ function clean(r: Record<string, any>, hintRoom?: string) {
   };
 }
 
+/**
+ * Новите ключове (sb_publishable_…) не са JWT, затова функцията е публикувана с
+ * verify_jwt = false и сама проверява, че заявката идва с публичния ключ на проекта.
+ */
+function hasProjectKey(req: Request) {
+  const sent = req.headers.get("apikey") ?? "";
+  const keys: string[] = [];
+  try {
+    keys.push(...Object.values(JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}")).map(String));
+  } catch { /* няма нови ключове */ }
+  const anon = Deno.env.get("SUPABASE_ANON_KEY");
+  if (anon) keys.push(anon);
+  return keys.length === 0 || keys.includes(sent);
+}
+
 Deno.serve(async (req) => {
   const origin = req.headers.get("origin") ?? "";
   const allowed = env("ALLOWED_ORIGIN");
@@ -134,6 +149,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "method" }, 405);
   if (allowed && origin && origin !== allowed) return json({ error: "origin" }, 403);
+  if (!hasProjectKey(req)) return json({ error: "apikey" }, 401);
   const key = env("ANTHROPIC_API_KEY");
   if (!key) return json({ error: "not_configured" }, 503);
 
@@ -159,11 +175,12 @@ Deno.serve(async (req) => {
     headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
     body: JSON.stringify({
       model: env("PHOTO_MODEL") || "claude-sonnet-5-5",
-      max_tokens: 1500,
+      max_tokens: 3000,
       system: SYSTEM,
       tools: [TOOL],
-      tool_choice: { type: "tool", name: "room_report" },
-      messages: [{ role: "user", content: [...blocks, { type: "text", text: `Language for free text: ${lang}.\n${hints}\nFill room_report.` }] }],
+      // Някои модели не позволяват задължителен инструмент; искаме го в инструкциите.
+      tool_choice: { type: "auto" },
+      messages: [{ role: "user", content: [...blocks, { type: "text", text: `Language for free text: ${lang}.\n${hints}\nCall the room_report tool once. Do not answer with plain text.` }] }],
     }),
   });
   if (!res.ok) {
@@ -172,6 +189,17 @@ Deno.serve(async (req) => {
   }
   const data = await res.json();
   const call = (data.content || []).find((c: { type: string }) => c.type === "tool_use");
-  if (!call?.input) return json({ error: "no_result" }, 502);
-  return json({ analysis: clean(call.input, body.room) });
+  let input = call?.input;
+  if (!input) {
+    // Резервно: JSON в текстовия отговор.
+    const text = (data.content || []).filter((c: { type: string }) => c.type === "text").map((c: { text: string }) => c.text).join("\n");
+    const m = /\{[\s\S]*\}/.exec(text);
+    try {
+      input = m ? JSON.parse(m[0]) : null;
+    } catch {
+      input = null;
+    }
+  }
+  if (!input) return json({ error: "no_result" }, 502);
+  return json({ analysis: clean(input, body.room) });
 });

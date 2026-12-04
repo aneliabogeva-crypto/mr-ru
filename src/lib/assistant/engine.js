@@ -121,7 +121,8 @@ export function matchFaq(t) {
   let best = null;
   let score = 0;
   for (const f of FAQ) {
-    const s = f.keys.reduce((acc, k) => acc + (t.includes(k) ? k.length : 0), 0);
+    // Ключът трябва да е в началото на дума („ред“ не бива да съвпада с „предлагате“).
+    const s = f.keys.reduce((acc, k) => acc + ((" " + t).includes(" " + k) ? k.length : 0), 0);
     if (s > score) {
       score = s;
       best = f;
@@ -223,8 +224,10 @@ export function respond(text, ctx) {
   const faq = matchFaq(t);
   if (faq) return { reply: { kind: "faq", faq, chips: START_CHIPS }, pending: null };
 
-  if (room) return askMissing(room, null, state, knownCity);
-  if (ESTIMATE_WORDS.test(t) || PRICE_WORDS.test(t)) return askMissing(null, null, state, knownCity);
+  // Само име на помещение („спалня“) → питаме за квадратурата; по-дълъг въпрос
+  // („какъв цвят за детската стая“) отива към свободния отговор.
+  if (room && t.split(" ").length <= 3) return askMissing(room, null, state, knownCity);
+  if (ESTIMATE_WORDS.test(t) || (PRICE_WORDS.test(t) && t.split(" ").length <= 6)) return askMissing(null, null, state, knownCity);
   return { reply: { kind: "fallback" }, pending: null };
 }
 

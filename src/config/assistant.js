@@ -4,6 +4,6 @@
 // photo: модулът „Снимай стаята“ (функция „photo-design“ в Supabase, също с ANTHROPIC_API_KEY).
 // Докато е false, бутонът не се показва на клиентите.
 export const ASSISTANT = {
-  ai: false,
-  photo: false,
+  ai: true,
+  photo: true,
 };

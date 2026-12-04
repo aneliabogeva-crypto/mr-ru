@@ -97,8 +97,8 @@ npm run preview   # преглед на dist/
 
 **Включване:**
 1. Ключ от console.anthropic.com → Supabase → Edge Functions → Secrets: `ANTHROPIC_API_KEY` (по желание `ALLOWED_ORIGIN=https://aneliabogeva-crypto.github.io`, `PHOTO_MODEL`).
-2. Публикуване: `supabase functions deploy photo-design --no-verify-jwt` (и `assistant` за свободни отговори в чата).
-3. `ASSISTANT.photo = true` в `src/config/assistant.js`.
+2. Публикуване: `supabase functions deploy photo-design --no-verify-jwt` (новите публични ключове не са JWT; функцията сама проверява `apikey`) (и `assistant` за свободни отговори в чата).
+3. `ASSISTANT.photo = true` в `src/config/assistant.js` (включено от 4.12.2026; `ai: true` включва и свободните отговори на Ру).
 
 Задайте месечен лимит на разходите в console.anthropic.com, защото функцията е публична.
 

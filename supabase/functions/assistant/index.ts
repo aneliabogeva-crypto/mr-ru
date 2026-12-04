@@ -24,6 +24,21 @@ const SYSTEM_BG = `Ти си асистентът на Mr.Ru – калкула�
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 
+/**
+ * Новите ключове (sb_publishable_…) не са JWT, затова функцията е публикувана с
+ * verify_jwt = false и сама проверява, че заявката идва с публичния ключ на проекта.
+ */
+function hasProjectKey(req: Request) {
+  const sent = req.headers.get("apikey") ?? "";
+  const keys: string[] = [];
+  try {
+    keys.push(...Object.values(JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}")).map(String));
+  } catch { /* няма нови ключове */ }
+  const anon = Deno.env.get("SUPABASE_ANON_KEY");
+  if (anon) keys.push(anon);
+  return keys.length === 0 || keys.includes(sent);
+}
+
 Deno.serve(async (req) => {
   const origin = req.headers.get("origin") ?? "";
   const allowed = env("ALLOWED_ORIGIN");
@@ -36,6 +51,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "method" }, 405);
   if (allowed && origin && origin !== allowed) return json({ error: "origin" }, 403);
+  if (!hasProjectKey(req)) return json({ error: "apikey" }, 401);
   const key = env("ANTHROPIC_API_KEY");
   if (!key) return json({ error: "not_configured" }, 503);
 
